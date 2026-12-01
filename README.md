@@ -12,6 +12,21 @@ Il progetto mantiene l’entry point Expo in root per conservare l’avvio esist
 
 Lo stato di implementazione e i controlli ancora da eseguire sono in [PROGRESS.md](PROGRESS.md).
 
+## Presentazione
+
+Da questa cartella esegui `npm run demo`. La prima volta installa prima le dipendenze con `npm ci`, `npm --prefix apps/admin ci` e `npm --prefix packages/api install`. Docker deve essere avviato.
+
+- [Pannello Next.js](http://localhost:3100/) con accesso `demo@chiappetta.test`. La password generata si trova in `.presentation/admin.env`.
+- [App cliente](http://localhost:3100/shop) con catalogo, carrello e checkout sullo stesso indirizzo del pannello.
+
+Il launcher usa lo schema PostgreSQL locale `presentation` e carica prodotti e ordini dimostrativi. Alla fine del checkout premi **Conferma ordine demo**. L’ordine appare nel pannello e può passare da **Ricevuto** a **In preparazione**, **Pronto per il ritiro** e **Completato**. Il checkout demo simula il pagamento e funziona esclusivamente sul database locale dedicato.
+
+## Database Supabase
+
+Imposta `DATABASE_URL` nel servizio API con la stringa **Session pooler** di Supabase (porta 5432). Aggiungi `schema=chiappetta`, `sslmode=require` e un limite di connessioni adatto all’istanza, per esempio `connection_limit=5`. Esegui `db:generate`, `db:deploy`, `db:seed` e `admin:create` dalla cartella `packages/api`. Le tabelle dell’app sono private e raggiungibili tramite l’API Fastify. [Connessione Prisma a Supabase](https://supabase.com/docs/guides/database/prisma)
+
+Per distribuire il sito unificato, esegui `npm run build:shop` dalla root e compila Next.js con `API_INTERNAL_URL` impostato all’indirizzo interno del servizio Fastify. Il pannello risponde su `/`, lo shop su `/shop`, le API dell’app su `/gateway/store` e il webhook Stripe su `/gateway/webhooks/stripe`. Imposta `ADMIN_ORIGIN` sull’origine HTTPS di Next.js e usa `EXPO_PUBLIC_API_URL` con un URL assoluto per le build iOS e Android. Il database Supabase usa il checkout Stripe in modalità test quando sono presenti le relative chiavi.
+
 ## Avvio locale
 
 Servono Node.js 22, npm e un PostgreSQL dedicato allo sviluppo. `docker compose up -d postgres` avvia quello di esempio su `127.0.0.1:55432`. In alternativa, cambia `DATABASE_URL` con il collegamento a un database di sviluppo già disponibile.

@@ -1,8 +1,9 @@
 'use client';
 
+import { Pencil, Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Feedback, Field, Form, PhotoField, read, toCents, upload, usePanel } from './components';
-import { euro, panel, time, weight, type CatalogData, type Category, type Product, type Promotion } from './data';
+import { euro, panel, time, type CatalogData, type Category, type Product, type Promotion } from './data';
 
 export type CatalogSection = 'categories' | 'products' | 'daily' | 'promotions';
 
@@ -81,36 +82,48 @@ export function CatalogPage({ section }: { section: CatalogSection }) {
   const { value, error, reload } = usePanel<CatalogData>('/catalog');
   const [selection, setSelection] = useState<string>();
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [availability, setAvailability] = useState('');
+  const productStatus = (product: Product) => product.archived ? 'archived' : product.available ? 'active' : 'sold';
   const done = async () => { setSelection(undefined); await reload(); };
   const daily = value?.categories.find(category => category.slug === 'preparati');
   const products = (value?.products ?? []).filter(product =>
     (section !== 'daily' || product.categoryId === daily?.id) &&
+    (!categoryFilter || product.categoryId === categoryFilter) && (!availability || productStatus(product) === availability) &&
     product.name.toLocaleLowerCase('it').includes(search.trim().toLocaleLowerCase('it')));
   const names = { categories: 'categoria', products: 'prodotto', daily: 'preparato', promotions: 'offerta' };
   const noun = names[section];
 
-  return <section className="surface section">
+  return <section className="catalogPage section">
     <Feedback error={error} loading={!value} />
     {value && <>
-      <div className="toolbar">
-        {(section === 'products' || section === 'daily') && !selection && <input aria-label="Cerca prodotto" placeholder="Cerca prodotto" value={search} onChange={event => setSearch(event.target.value)} />}
-        {!selection && <button
-          disabled={(section === 'daily' && !daily) || (section === 'products' && !value.categories.length) || (section === 'promotions' && !value.products.some(product => !product.archived))}
-          onClick={() => setSelection('new')}>Aggiungi {noun}</button>}
-      </div>
+      {!selection && <div className="toolbar catalogToolbar">
+        {(section === 'products' || section === 'daily') && <>
+          <label className="searchBox"><Search size={16} aria-hidden="true" /><input aria-label="Cerca prodotto" placeholder="Cerca prodotto…" value={search} onChange={event => setSearch(event.target.value)} /></label>
+          {section === 'products' && <select aria-label="Filtra per categoria" value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
+            <option value="">Tutte le categorie</option>
+            {value.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>}
+          <select aria-label="Filtra per disponibilità" value={availability} onChange={event => setAvailability(event.target.value)}>
+            <option value="">Stato: Tutti</option><option value="active">Disponibile</option><option value="sold">Esaurito</option><option value="archived">Archiviato</option>
+          </select>
+        </>}
+        <button className="addProduct" disabled={(section === 'daily' && !daily) || (section === 'products' && !value.categories.length) || (section === 'promotions' && !value.products.some(product => !product.archived))}
+          onClick={() => setSelection('new')}><Plus size={18} aria-hidden="true" /> Aggiungi {noun}</button>
+      </div>}
       {section === 'daily' && !daily && <p className="empty">Crea la categoria con codice preparati dalla sezione Categorie.</p>}
-      {selection ? <>
+      {selection ? <div className="surface section">
         <h2>{selection === 'new' ? 'Aggiungi' : 'Modifica'} {noun}</h2>
         {section === 'categories' && <CategoryForm current={value.categories.find(item => item.id === selection)} done={done} />}
         {(section === 'products' || section === 'daily') && <ProductForm current={value.products.find(item => item.id === selection)} categories={value.categories} defaultCategory={section === 'daily' ? daily?.id : undefined} done={done} />}
         {section === 'promotions' && <PromotionForm current={value.promotions.find(item => item.id === selection)}
           products={value.products.filter(product => !product.archived || product.id === value.promotions.find(item => item.id === selection)?.productId)} done={done} />}
-      </> : section === 'categories' ? value.categories.length ? <div className="tableScroll"><table>
+      </div> : section === 'categories' ? value.categories.length ? <div className="tableScroll catalogTable"><table>
         <thead><tr><th>Nome</th><th>Ordine</th><th>Visibilità</th><th>Azioni</th></tr></thead>
         <tbody>{value.categories.map(category => <tr key={category.id}><td><strong>{category.name}</strong><small>{category.description}</small></td>
           <td>{category.sortOrder}</td><td>{category.active ? 'Visibile' : 'Nascosta'}</td><td><button className="link" onClick={() => setSelection(category.id)}>Modifica</button></td></tr>)}</tbody>
       </table></div> : <p className="empty">Nessuna categoria.</p>
-      : section === 'promotions' ? value.promotions.length ? <div className="tableScroll"><table>
+      : section === 'promotions' ? value.promotions.length ? <div className="tableScroll catalogTable"><table>
         <thead><tr><th>Prodotto</th><th>Prezzo al kg</th><th>Periodo</th><th>Stato</th><th>Azioni</th></tr></thead>
         <tbody>{value.promotions.map(offer => {
           const product = value.products.find(item => item.id === offer.productId);
@@ -120,13 +133,13 @@ export function CatalogPage({ section }: { section: CatalogSection }) {
             <td><small>Da {time(offer.startsAt)}</small><small>A {time(offer.endsAt)}</small></td><td>{status}</td><td><button className="link" onClick={() => setSelection(offer.id)}>Modifica</button></td></tr>;
         })}</tbody>
       </table></div> : <p className="empty">Nessuna offerta.</p>
-      : products.length ? <div className="tableScroll"><table>
-        <thead><tr><th>Prodotto</th><th>Categoria</th><th>Prezzo al kg</th><th>Peso massimo</th><th>Disponibilità</th><th>Azioni</th></tr></thead>
+      : products.length ? <div className="tableScroll catalogTable"><table>
+        <thead><tr><th>Prodotto</th><th>Categoria</th><th>Prezzo al kg</th><th>Disponibilità</th><th>Azioni</th></tr></thead>
         <tbody>{products.map(product => <tr key={product.id}>
           <td><div className="photoRow">{product.imageUrl && <img className="miniPhoto" src={`/gateway${product.imageUrl}`} alt="" />}<strong>{product.name}</strong></div></td>
-          <td>{value.categories.find(category => category.id === product.categoryId)?.name}</td><td>{euro(product.pricePerKgCents)}</td><td>{weight(product.maxGrams)}</td>
-          <td><span className="pill">{product.archived ? 'Archiviato' : product.available ? 'Disponibile' : 'Esaurito'}</span></td>
-          <td><button className="link" onClick={() => setSelection(product.id)}>Modifica</button></td>
+          <td>{value.categories.find(category => category.id === product.categoryId)?.name}</td><td>{euro(product.pricePerKgCents)}</td>
+          <td><span className="pill" data-status={productStatus(product)}>{product.archived ? 'Archiviato' : product.available ? 'Disponibile' : 'Esaurito'}</span></td>
+          <td><button className="iconButton" aria-label={`Modifica ${product.name}`} onClick={() => setSelection(product.id)}><Pencil size={17} aria-hidden="true" /></button></td>
         </tr>)}</tbody>
       </table></div> : <p className="empty">Nessun prodotto corrispondente.</p>}
     </>}

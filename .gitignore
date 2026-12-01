@@ -9,3 +9,5 @@ web-build/
 .next/
 next-env.d.ts
 *.tsbuildinfo
+/apps/admin/public/shop/
+/.presentation/

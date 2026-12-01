@@ -33,9 +33,10 @@ export type Catalog = {
     deliveryEnabled: boolean;
   } | null;
   paymentsEnabled: boolean;
+  demoMode?: boolean;
 };
 
-const currency = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
-export const formatPrice = (cents: number) => currency.format(cents / 100);
+const amount = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const formatPrice = (cents: number) => `€\u00a0${amount.format(cents / 100)}`;
 export const formatWeight = (grams: number) => `${(grams / 1000).toFixed(1).replace('.', ',')} kg`;
 export const lineTotal = (price: number, grams: number) => Math.floor((price * (grams / 500) + 1) / 2);

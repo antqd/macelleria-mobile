@@ -21,7 +21,8 @@ export async function panel<T>(path: string, method = 'GET', data?: unknown, sig
   return result as T;
 }
 
-export const euro = (cents: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(cents / 100);
+const amount = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const euro = (cents: number) => `€\u00a0${amount.format(cents / 100)}`;
 export const weight = (grams: number) => `${(grams / 1000).toLocaleString('it-IT')} kg`;
 export const time = (date: string) => new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Rome' }).format(new Date(date));
 export const message = (error: unknown) => error instanceof Error ? error.message : 'Si è verificato un errore.';
@@ -33,16 +34,17 @@ export const labels = {
 export type Status = keyof typeof labels;
 export type OrderSummary = { id: string; number: number; status: Status; fulfillment: 'PICKUP' | 'DELIVERY'; createdAt: string; totalCents: number };
 export type OrderRow = OrderSummary & { customerName: string; phone: string; items: { name: string; grams: number }[] };
-export type OrderDetail = OrderRow & {
-  next: Status[]; paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED'; cancellationRequested: boolean;
+export type OrderDetail = Omit<OrderRow, 'items'> & {
+  next: Status[]; paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED'; cancellationRequested: boolean; canRefund: boolean;
   subtotalCents: number; deliveryFeeCents: number;
   items: { name: string; grams: number; totalCents: number }[];
   deliveryAddress: { street: string; streetNumber: string; postalCode: string; city: string; notes: string } | null;
   pickupSnapshot: { address?: string; phone?: string; hours?: string; notes?: string } | null;
 };
 export type DashboardData = {
+  demoMode?: boolean;
   todayOrders: number; preparing: number; revenueCents: number; activeProducts: number; offers: number; failedPayments: number;
-  recent: OrderSummary[]; days: { date: string; count: number }[];
+  recent: (OrderSummary & { customerName: string })[]; days: { date: string; count: number }[];
 };
 export type Category = { id: string; name: string; slug: string; description: string; imageUrl: string | null; sortOrder: number; active: boolean };
 export type Product = { id: string; categoryId: string; name: string; description: string; imageUrl: string | null; pricePerKgCents: number; maxGrams: number; available: boolean; archived: boolean; sortOrder: number };

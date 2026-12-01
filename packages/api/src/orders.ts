@@ -29,7 +29,7 @@ function assertGuest(order: { guestTokenHash: string } | null, tokenHash: string
   }
 }
 
-export async function registerOrders(app: FastifyInstance, db: PrismaClient, stripe: Stripe | null) {
+export async function registerOrders(app: FastifyInstance, db: PrismaClient, stripe: Stripe | null, demoMode = false) {
   const matchToken = (expected: string | undefined, actual: string) =>
     Boolean(expected && timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(actual, 'hex')));
 
@@ -75,7 +75,7 @@ export async function registerOrders(app: FastifyInstance, db: PrismaClient, str
   });
 
   app.post('/orders', { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async request => {
-    if (!stripe) throw new InputError('Il pagamento non è disponibile in questo momento.', 503);
+    if (!stripe && !demoMode) throw new InputError('Il pagamento non è disponibile in questo momento.', 503);
     const guestTokenHash = bearer(request);
     const input = orderSchema.parse(request.body);
     if (input.customerId) {
@@ -108,6 +108,7 @@ export async function registerOrders(app: FastifyInstance, db: PrismaClient, str
             id: input.id, idempotencyKey: input.id, requestHash, guestTokenHash, customerId: input.customerId,
             customerName: `${input.firstName} ${input.lastName}`, phone: input.phone,
             fulfillment: input.fulfillment,
+            ...(demoMode ? { status: 'RECEIVED', paymentStatus: 'PAID', paidAt: new Date() } : {}),
             ...(input.fulfillment === 'DELIVERY' ? { deliveryAddress: {
               street: input.street, streetNumber: input.streetNumber, postalCode: input.postalCode, city: input.city, notes: input.notes ?? '',
             } } : {}),

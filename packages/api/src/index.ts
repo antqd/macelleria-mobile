@@ -12,6 +12,14 @@ import { startPushWorker } from './push.js';
 
 const db = new PrismaClient();
 const secret = process.env.STRIPE_SECRET_KEY;
+const demoMode = process.env.PRESENTATION_MODE === '1';
+if (demoMode) {
+  const database = new URL(process.env.DATABASE_URL ?? '');
+  if (process.env.NODE_ENV !== 'development' || database.hostname !== '127.0.0.1' ||
+    database.searchParams.get('schema') !== 'presentation' || (process.env.HOST ?? '127.0.0.1') !== '127.0.0.1' || secret) {
+    throw new Error('La modalità presentazione richiede lo schema locale presentation, l’ascolto su 127.0.0.1 e Stripe disattivato.');
+  }
+}
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 if (secret && (!/^(sk|rk)_test_/.test(secret) || !webhookSecret?.startsWith('whsec_'))) {
   throw new Error('Configura una chiave Stripe di test e il segreto webhook corrispondente.');
@@ -64,7 +72,7 @@ app.get('/catalog', async (_request, reply) => {
     products: products.map(({ promotions, ...product }) => ({
       ...product, regularPricePerKgCents: product.pricePerKgCents, pricePerKgCents: activePrice({ ...product, promotions }),
     })),
-    settings, paymentsEnabled: Boolean(stripe),
+    settings, paymentsEnabled: Boolean(stripe) || demoMode, ...(demoMode ? { demoMode } : {}),
   };
 });
 
@@ -77,8 +85,8 @@ app.get('/images/:id', async (request, reply) => {
 });
 
 app.post('/quote', async request => quote(db, quoteSchema.parse(request.body)));
-await app.register(async scope => registerOrders(scope, db, stripe));
-await app.register(async scope => registerAdmin(scope, db, stripe));
+await app.register(async scope => registerOrders(scope, db, stripe, demoMode));
+await app.register(async scope => registerAdmin(scope, db, stripe, demoMode));
 
 await app.register(async scope => {
   scope.removeContentTypeParser('application/json');

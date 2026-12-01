@@ -1,35 +1,33 @@
 import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { api, imageUri } from './src/api';
 import { cartStorageKey, changeQuantity, loadCartState, type Cart } from './src/cart';
-import { formatPrice, formatWeight, lineTotal, type Catalog, type Product } from './src/catalog';
+import { formatPrice, formatWeight, lineTotal, type Catalog } from './src/catalog';
 import { statusLabels, type GuestOrder, type Order } from './src/checkout';
-import CheckoutScreen from './src/CheckoutScreen';
+import CheckoutScreen, { type CheckoutStep } from './src/CheckoutScreen';
+import StoreHeader from './src/StoreHeader';
+import StoreHome from './src/StoreHome';
 import { guestStorage, requestPushToken } from './src/device';
 import Payment from './src/payment';
 import ProfileSection from './src/ProfileSection';
 import { newCredentials, profileStorageKey, readCode, type Profile } from './src/profile';
-import { Action, Field, Glass, Icon, Photo, Weight, ink, line, muted, paper, red, ui, type IconName } from './src/ui';
+import { Action, Disclosure, Field, Icon, ListRow, Photo, Weight, dark, ink, line, muted, paper, red, ui, type IconName } from './src/ui';
 
 type Screen = 'home' | 'catalog' | 'product' | 'cart' | 'checkout' | 'orders' | 'order';
 const nav: { screen: Screen; label: string; icon: IconName }[] = [
   { screen: 'home', label: 'Home', icon: 'home-outline' },
   { screen: 'catalog', label: 'Prodotti', icon: 'grid-outline' },
-  { screen: 'cart', label: 'Carrello', icon: 'bag-outline' },
-  { screen: 'orders', label: 'Ordini', icon: 'receipt-outline' },
+  { screen: 'cart', label: 'Carrello', icon: 'cart-outline' },
+  { screen: 'orders', label: 'Profilo', icon: 'person-outline' },
 ];
-const photos: Record<string, ImageSourcePropType> = {
-  preparati: require('./assets/involtini.jpg'),
-  tagli: require('./assets/hero.jpg'),
-  offerte: require('./assets/hamburger.jpg'),
-};
+const favoritesKey = 'chiappetta.favorites.v1';
 const historyKey = 'chiappetta.guest.v1';
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Si è verificato un errore. Riprova.';
 const sourceFor = (path: string | null) => path ? { uri: imageUri(path) } : undefined;
 
-function OrderView({ guest, onPaid, profile }: { guest: GuestOrder; onPaid: (id: string) => void; profile?: Profile }) {
+function OrderView({ guest, onPaid, profile, autoPay, demoMode }: { guest: GuestOrder; onPaid: (id: string) => void; profile?: Profile; autoPay: boolean; demoMode?: boolean }) {
   const [order, setOrder] = useState<Order>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -60,7 +58,7 @@ function OrderView({ guest, onPaid, profile }: { guest: GuestOrder; onPaid: (id:
     return () => { controller.abort(); clearInterval(timer); };
   }, [refresh, submitted]);
 
-  async function pay() {
+  const pay = useCallback(async () => {
     setBusy(true);
     setError('');
     try {
@@ -71,7 +69,14 @@ function OrderView({ guest, onPaid, profile }: { guest: GuestOrder; onPaid: (id:
     } finally {
       setBusy(false);
     }
-  }
+  }, [guest.id, guest.token]);
+
+  const autoPayStarted = useRef(false);
+  useEffect(() => {
+    if (!autoPay || autoPayStarted.current || order?.status !== 'PENDING_PAYMENT') return;
+    autoPayStarted.current = true;
+    void pay();
+  }, [autoPay, order?.status, pay]);
 
   async function togglePush(enable: boolean) {
     setBusy(true);
@@ -102,7 +107,7 @@ function OrderView({ guest, onPaid, profile }: { guest: GuestOrder; onPaid: (id:
           <Text style={ui.label}>{formatPrice(item.totalCents)}</Text>
         </View>)}
         {order.fulfillment === 'DELIVERY' && <View style={styles.split}><Text style={ui.copy}>Consegna</Text><Text>{formatPrice(order.deliveryFeeCents)}</Text></View>}
-        <View style={styles.split}><Text style={ui.subtitle}>{order.paymentStatus === 'PAID' ? 'Totale pagato' : 'Totale ordine'}</Text><Text style={ui.subtitle}>{formatPrice(order.totalCents)}</Text></View>
+        <View style={styles.split}><Text style={ui.subtitle}>{demoMode ? 'Totale ordine demo' : order.paymentStatus === 'PAID' ? 'Totale pagato' : 'Totale ordine'}</Text><Text style={ui.subtitle}>{formatPrice(order.totalCents)}</Text></View>
       </View>
       <Text style={ui.subtitle}>{order.fulfillment === 'PICKUP' ? 'Ritiro in macelleria' : 'Consegna a domicilio'}</Text>
       {order.deliveryHours && <Text style={ui.copy}>{order.deliveryHours}</Text>}
@@ -140,6 +145,13 @@ function Main() {
   const [categoryId, setCategoryId] = useState('');
   const [search, setSearch] = useState('');
   const [availableOnly, setAvailableOnly] = useState(false);
+  const [favoriteOnly, setFavoriteOnly] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [favoritesLoaded, setFavoritesLoaded] = useState(false);
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('fulfillment');
+  const { height, width } = useWindowDimensions();
+  const photoHeight = Math.min(355, Math.max(205, height * 0.42));
   const [selectedId, setSelectedId] = useState('');
   const [grams, setGrams] = useState(500);
   const [cart, setCart] = useState<Cart>({});
@@ -152,6 +164,7 @@ function Main() {
   const [restoring, setRestoring] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
   const [guest, setGuest] = useState<GuestOrder>();
+  const [autoPayOrderId, setAutoPayOrderId] = useState<string>();
   const [cartOrderId, setCartOrderId] = useState<string>();
   const [storageError, setStorageError] = useState('');
   const attempt = useRef<{ body: string; guest: GuestOrder } | null>(null);
@@ -174,6 +187,10 @@ function Main() {
   }, [refreshCatalog]);
 
   useEffect(() => {
+    void AsyncStorage.getItem(favoritesKey).then(raw => {
+      const saved: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(saved)) setFavorites(saved.filter(id => typeof id === 'string'));
+    }).catch(() => setStorageError('Impossibile recuperare i preferiti.')).finally(() => setFavoritesLoaded(true));
     void AsyncStorage.getItem(cartStorageKey).then(raw => {
       const saved = loadCartState(raw);
       setCart(saved.cart);
@@ -196,13 +213,18 @@ function Main() {
       .catch(() => setStorageError('Non è stato possibile salvare il carrello.'));
   }, [cart, cartLoaded, cartOrderId]);
 
+  useEffect(() => {
+    if (favoritesLoaded) void AsyncStorage.setItem(favoritesKey, JSON.stringify(favorites))
+      .catch(() => setStorageError('Impossibile salvare i preferiti.'));
+  }, [favorites, favoritesLoaded]);
+
   const items = Object.values(cart);
   const products = catalog?.products ?? [];
   const selected = products.find(product => product.id === selectedId);
-  const category = catalog?.categories.find(value => value.id === categoryId);
+  const category = catalog?.categories.find(value => value.id === categoryId || value.slug === categoryId);
   const catalogProducts = products.filter(product => {
     const matchesCategory = !category || (category.slug === 'offerte' ? product.pricePerKgCents < product.regularPricePerKgCents && product.available : product.categoryId === category.id);
-    return matchesCategory && (!availableOnly || product.available) && `${product.name} ${product.description}`.toLocaleLowerCase('it').includes(search.trim().toLocaleLowerCase('it'));
+    return matchesCategory && (!favoriteOnly || favorites.includes(product.id)) && (!availableOnly || product.available) && `${product.name} ${product.description}`.toLocaleLowerCase('it').includes(search.trim().toLocaleLowerCase('it'));
   });
   const subtotal = items.reduce((sum, item) => sum + lineTotal(item.expectedPricePerKgCents, item.grams), 0);
 
@@ -210,17 +232,24 @@ function Main() {
     setCategoryId(id);
     setSearch('');
     setAvailableOnly(false);
+    setFavoriteOnly(false);
+    setShowSearch(false);
     setScreen('catalog');
     void refreshCatalog();
   }
 
   const back = useCallback(() => {
+    if (screen === 'checkout' && checkoutStep !== 'fulfillment') {
+      setCheckoutStep(checkoutStep === 'payment' ? 'contact' : 'fulfillment');
+      return;
+    }
     const destinations: Partial<Record<Screen, Screen>> = { product: 'catalog', order: 'orders', checkout: 'cart' };
+    if (screen === 'order') setAutoPayOrderId(undefined);
     setScreen(destinations[screen] ?? 'home');
-  }, [screen]);
+  }, [screen, checkoutStep]);
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (Platform.OS !== 'android' || screen === 'checkout') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'home') return false;
       back();
@@ -256,11 +285,13 @@ function Main() {
     attempt.current = null;
     setGuest(numbered);
     setCartOrderId(record.id);
+    if (!catalog?.demoMode) setAutoPayOrderId(record.id);
     setScreen('order');
     return numbered;
   }
 
   async function restoreOrder() {
+    if (restoring || !recovery.trim()) return;
     const credentials = readCode(recovery);
     if (!credentials) {
       setRecoveryError('Inserisci il codice di recupero completo.');
@@ -285,127 +316,185 @@ function Main() {
     }
   }
 
-  const title = { home: '', catalog: category?.name ?? 'I prodotti', product: 'Dettaglio prodotto', cart: 'Carrello', checkout: 'Checkout', orders: 'I tuoi ordini', order: 'Dettaglio ordine' }[screen];
   const disabledCheckout = !catalog || items.some(item => {
     const product = products.find(row => row.id === item.productId);
     return !product?.available || item.grams > product.maxGrams;
   });
+  const catalogDescription = category?.slug === 'preparati'
+    ? 'Preparati freschi, pronti da cuocere, realizzati ogni giorno nel nostro laboratorio.'
+    : category?.description || 'Scopri i prodotti della nostra macelleria.';
+  const home = screen === 'home';
+  const selectedIsFavorite = Boolean(selected && favorites.includes(selected.id));
+  const catalogPanel = screen === 'catalog';
+  const productPanel = screen === 'product';
+  const cartPanel = screen === 'cart';
+  const thumbnailSize = width < 360 ? 72 : 92;
 
-  return <SafeAreaView style={styles.safe}>
-    <StatusBar barStyle="dark-content" />
-    <KeyboardAvoidingView style={styles.frame} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.header}>
-        {screen !== 'home' && <Pressable accessibilityRole="button" accessibilityLabel="Indietro" style={ui.iconButton} onPress={back}><Icon name="chevron-back" /></Pressable>}
-        <Text accessibilityRole="header" style={screen === 'home' ? styles.brand : ui.subtitle}>{screen === 'home' ? catalog?.settings?.name ?? 'Macelleria Chiappetta' : title}</Text>
-        {screen === 'home' && <Pressable accessibilityRole="button" accessibilityLabel="Apri carrello" style={ui.iconButton} onPress={() => setScreen('cart')}><Icon name="bag-outline" /></Pressable>}
-      </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {storageError ? <Text accessibilityRole="alert" style={ui.error}>{storageError}</Text> : null}
-        {['home', 'catalog', 'cart'].includes(screen) && catalogError ? <View style={styles.stack}>
-          <Text accessibilityRole="alert" style={ui.error}>{catalogError}</Text>
-          <Action title="Ricarica il catalogo" secondary onPress={() => void refreshCatalog()} />
-        </View> : null}
-        {screen === 'home' && <>
-          <View style={styles.intro}><Text accessibilityRole="header" style={ui.title}>Scegli cosa portare in tavola</Text></View>
-          {!catalog && !catalogError && [1, 2, 3].map(i => <View key={i} style={styles.skeleton} />)}
-          {catalog?.categories.map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openCatalog(item.id)} style={styles.category}>
-            <Photo source={sourceFor(item.imageUrl) ?? photos[item.slug]} height={115} width={106} />
-            <View style={styles.categoryText}><Text style={styles.categoryTitle}>{item.name}</Text><Text style={styles.categoryCopy}>{item.description}</Text></View>
-            <View style={{ marginRight: 15 }}><Icon name="arrow-forward" color="#FFF" size={20} /></View>
-          </Pressable>)}
-          {catalog && !catalog.categories.length && <Text style={ui.copy}>Non ci sono categorie disponibili al momento.</Text>}
-        </>}
-        {screen === 'catalog' && <>
-          <Field label="Cerca prodotti" value={search} onChangeText={setSearch} placeholder="Nome o descrizione" />
-          <View style={styles.split}>
-            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: availableOnly }} onPress={() => setAvailableOnly(value => !value)} style={styles.filter}>
-              <Icon name={availableOnly ? 'checkbox' : 'square-outline'} size={18} color={red} /><Text style={ui.label}>Solo disponibili</Text>
-            </Pressable>
-            {category && <Pressable accessibilityRole="button" style={styles.filter} onPress={() => openCatalog()}><Text style={[ui.label, { color: red }]}>Tutti i prodotti</Text></Pressable>}
-          </View>
-          {!catalog && !catalogError && <ActivityIndicator color={red} />}
-          {catalog && !catalogProducts.length && <Text style={ui.copy}>Nessun prodotto corrisponde alla ricerca.</Text>}
-          {catalogProducts.map(product => <Pressable key={product.id} accessibilityRole="button" accessibilityLabel={`Scegli il peso per ${product.name}`}
-            onPress={() => { setSelectedId(product.id); setGrams(500); setScreen('product'); }} style={styles.productRow}>
-            <Photo source={sourceFor(product.imageUrl)} width={82} height={92} />
-            <View style={styles.productText}>
-              <Text style={ui.subtitle}>{product.name}</Text><Text numberOfLines={1} style={ui.copy}>{product.description}</Text>
-              <Text style={styles.price}>{formatPrice(product.pricePerKgCents)}/kg {product.available ? '' : ' · Esaurito'}</Text>
-              {product.pricePerKgCents < product.regularPricePerKgCents && <Text style={styles.oldPrice}>{formatPrice(product.regularPricePerKgCents)}/kg</Text>}
-            </View><View style={{ marginRight: 12 }}><Icon name={product.available ? 'add-circle-outline' : 'chevron-forward'} color={red} /></View>
-          </Pressable>)}
-        </>}
-        {screen === 'product' && (selected ? <>
-          <View style={styles.photoWrap}><Photo source={sourceFor(selected.imageUrl)} height={250} /></View>
-          <Text style={ui.title}>{selected.name}</Text>
-          <Text style={styles.price}>{formatPrice(selected.pricePerKgCents)}/kg</Text>
-          {selected.pricePerKgCents < selected.regularPricePerKgCents && <Text style={styles.oldPrice}>{formatPrice(selected.regularPricePerKgCents)}/kg</Text>}
-          <Text style={ui.copy}>{selected.description}</Text>
-          {!selected.available ? <Text style={ui.error}>Il prodotto è esaurito.</Text> : <>
-            <Text style={ui.subtitle}>Quantità</Text>
-            <Weight grams={grams} min={500} max={Math.max(0, selected.maxGrams - (cart[selected.id]?.grams ?? 0))} onChange={setGrams} />
-            <Text style={ui.copy}>Incrementi di 0,5 kg</Text>
-            {grams + (cart[selected.id]?.grams ?? 0) > selected.maxGrams && <Text style={ui.error}>Riduci la quantità già presente nel carrello per poterne aggiungere.</Text>}
-            <Action title={`Aggiungi · ${formatPrice(lineTotal(selected.pricePerKgCents, grams))}`}
-              disabled={!cartLoaded || grams + (cart[selected.id]?.grams ?? 0) > selected.maxGrams}
-              onPress={() => { setCart(previous => changeQuantity(previous, selected, (previous[selected.id]?.grams ?? 0) + grams)); setCartOrderId(undefined); setScreen('cart'); }} />
-          </>}
-        </> : <Text style={ui.copy}>Questo prodotto non è più nel catalogo.</Text>)}
-        {screen === 'cart' && <>
-          {!cartLoaded ? <ActivityIndicator color={red} /> : !items.length ? <View style={styles.panel}>
-            <Icon name="bag-outline" color={red} size={32} /><Text style={ui.subtitle}>Il carrello è vuoto</Text>
-            <Action title="Scopri i prodotti" secondary onPress={() => openCatalog()} />
-          </View> : items.map(item => {
-            const product = products.find(row => row.id === item.productId);
-            const invalid = catalog && (!product?.available || item.grams > product.maxGrams);
-            return <View key={item.productId} style={styles.panel}>
-              <View style={styles.split}><Text style={[ui.subtitle, { flex: 1 }]}>{product?.name ?? 'Prodotto non disponibile'}</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Rimuovi prodotto" style={ui.iconButton}
-                  onPress={() => { setCart(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== item.productId))); setCartOrderId(undefined); }}>
-                  <Icon name="trash-outline" size={19} color={red} /></Pressable></View>
-              <Text style={ui.copy}>{formatPrice(item.expectedPricePerKgCents)}/kg</Text>
-              <View style={styles.split}>{product?.available ? <Weight grams={item.grams} min={500} max={product.maxGrams} onChange={value => {
-                setCart(previous => changeQuantity(previous, product, value)); setCartOrderId(undefined);
-              }} /> : <Text>{formatWeight(item.grams)}</Text>}<Text style={styles.price}>{formatPrice(lineTotal(item.expectedPricePerKgCents, item.grams))}</Text></View>
-              {invalid && <Text style={ui.error}>{product?.available ? `Il limite è ora ${formatWeight(product.maxGrams)}. Riduci la quantità.` : 'Rimuovi l’articolo per proseguire.'}</Text>}
-            </View>;
-          })}
-          {items.length > 0 && <><View style={styles.split}><Text style={ui.subtitle}>Subtotale</Text><Text style={ui.subtitle}>{formatPrice(subtotal)}</Text></View>
-            <Action title="Continua al checkout" disabled={disabledCheckout} onPress={() => setScreen('checkout')} /></>}
-        </>}
-        {screen === 'checkout' && catalog && <CheckoutScreen items={items} catalog={catalog} onCreate={createOrder}
-          onAcceptPrices={quote => setCart(previous => {
+  return <View style={styles.backdrop}>
+    <SafeAreaView style={[styles.safe, !home && !productPanel && styles.withHeader, productPanel && styles.withPhoto]} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle="light-content" />
+      <KeyboardAvoidingView style={styles.frame} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {home && <StoreHome categories={catalog?.categories.map(item => ({ ...item, imageUrl: item.imageUrl && imageUri(item.imageUrl) }))}
+          open={openCatalog} error={catalogError} retry={() => void refreshCatalog()} />}
+        {catalogPanel && <StoreHeader title={category?.name ?? 'I prodotti'} description={catalogDescription} back={back}
+          action={{ label: showSearch ? 'Chiudi ricerca' : 'Cerca prodotti', icon: showSearch ? 'close-outline' : 'search-outline', onPress: () => {
+            if (showSearch) { setSearch(''); setAvailableOnly(false); setFavoriteOnly(false); }
+            setShowSearch(value => !value);
+          } }} />}
+        {cartPanel && <StoreHeader title="Il tuo carrello" back={back} icon="cart-outline" />}
+        {screen === 'orders' && <StoreHeader title="Profilo" back={back} />}
+        {screen === 'order' && <StoreHeader title="Dettaglio ordine" back={back} />}
+        {screen === 'checkout' && catalog && <CheckoutScreen items={items} catalog={catalog} step={checkoutStep} setStep={setCheckoutStep}
+          back={back} onCreate={createOrder} onAcceptPrices={quote => setCart(previous => {
             const next = { ...previous };
             for (const item of quote.lines) if (next[item.productId]) next[item.productId] = { ...next[item.productId], expectedPricePerKgCents: item.pricePerKgCents };
             return next;
           })} />}
-        {screen === 'orders' && (!historyLoaded || !profileLoaded ? <ActivityIndicator color={red} /> : <>
-          {!history.length && <Text style={ui.copy}>Gli ordini fatti da questo dispositivo compaiono qui.</Text>}
-          {history.map((record, index) => <Action key={record.id} secondary title={record.number ? `Ordine #${record.number}` : index === 0 ? 'Apri l’ultimo tentativo' : `Tentativo precedente ${index}`}
-            onPress={() => { setGuest(record); setScreen('order'); }} />)}
-          <View style={styles.panel}>
-            <Text style={ui.subtitle}>Recupera un ordine</Text>
-            <Field label="Codice di recupero" value={recovery} autoCapitalize="none" autoCorrect={false}
-              maxLength={120} onChangeText={setRecovery} />
-            {recoveryError ? <Text style={ui.error} accessibilityRole="alert">{recoveryError}</Text> : null}
-            <Action title={restoring ? 'Attendi…' : 'Apri ordine'} disabled={!recovery.trim() || restoring} onPress={() => void restoreOrder()} />
-          </View>
-          <ProfileSection profile={profile} change={async next => {
-            await guestStorage.set(profileStorageKey, next ? `${next.id}.${next.token}` : '');
-            setProfile(next);
-          }} open={record => { setGuest(record); setScreen('order'); }} />
-        </>)}
-        {screen === 'order' && guest && <OrderView key={guest.id} guest={guest} onPaid={onPaid} profile={profile} />}
-      </ScrollView>
-      {nav.some(item => item.screen === screen) && <View style={styles.nav}><Glass>
-        <View style={{ flexDirection: 'row' }}>{nav.map(item => <Pressable key={item.screen} accessibilityRole="tab" accessibilityState={{ selected: screen === item.screen }}
-          onPress={() => item.screen === 'catalog' ? openCatalog() : setScreen(item.screen)} style={styles.tab}>
-          <Icon name={item.icon} color={screen === item.screen ? red : muted} />
-          <Text style={{ color: screen === item.screen ? red : muted, fontSize: 11, fontWeight: '600', textAlign: 'center' }}>{item.label}{item.screen === 'cart' && items.length ? ` (${items.length})` : ''}</Text>
-        </Pressable>)}</View>
-      </Glass></View>}
-    </KeyboardAvoidingView>
-  </SafeAreaView>;
+        {!home && screen !== 'checkout' && <View style={[styles.sheet, productPanel && styles.productSheet]}>
+          <ScrollView key={screen} style={styles.scroll}
+            contentContainerStyle={productPanel ? styles.detailContent : catalogPanel ? styles.catalogContent : styles.content}
+            keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {storageError && <Text accessibilityRole="alert" style={ui.error}>{storageError}</Text>}
+            {(catalogPanel || cartPanel) && catalogError && <View style={styles.panel}>
+              <Text accessibilityRole="alert" style={ui.error}>{catalogError}</Text>
+              <Action title="Ricarica il catalogo" secondary onPress={() => void refreshCatalog()} />
+            </View>}
+            {catalogPanel && <>
+              {showSearch && <View style={styles.search}>
+                <Field label="Cerca prodotti" autoFocus value={search} onChangeText={setSearch} placeholder="Nome o descrizione" />
+                <View style={styles.filters}>
+                  {([{ label: 'Disponibili', checked: availableOnly, toggle: setAvailableOnly }, { label: 'Preferiti', checked: favoriteOnly, toggle: setFavoriteOnly }]).map(filter =>
+                    <Pressable key={filter.label} accessibilityRole="checkbox" accessibilityState={{ checked: filter.checked }}
+                      onPress={() => filter.toggle(!filter.checked)} style={styles.filter}>
+                      <Icon name={filter.checked ? 'checkbox' : 'square-outline'} size={18} color={red} /><Text style={ui.label}>{filter.label}</Text>
+                    </Pressable>)}
+                  {category && <Pressable accessibilityRole="button" style={styles.filter} onPress={() => openCatalog()}>
+                    <Text style={[ui.label, { color: red }]}>Tutti</Text>
+                  </Pressable>}
+                </View>
+              </View>}
+              {!catalog && !catalogError && <ActivityIndicator color={red} />}
+              {catalog && !catalogProducts.length && <Text style={styles.emptyCatalog}>Nessun prodotto corrisponde alla ricerca.</Text>}
+              {catalogProducts.map((product, index) => <Pressable key={product.id} accessibilityRole="button" accessibilityLabel={`Scegli il peso per ${product.name}`}
+                onPress={() => { setSelectedId(product.id); setGrams(Math.min(1000, Math.max(500, product.maxGrams - (cart[product.id]?.grams ?? 0)))); setScreen('product'); }}
+                style={({ pressed }) => [styles.productRow, index > 0 && styles.rowBorder, pressed && styles.rowPressed]}>
+                <Photo source={sourceFor(product.imageUrl)} size={thumbnailSize} />
+                <View style={styles.productText}>
+                  <Text style={ui.label}>{product.name}</Text>
+                  <Text style={ui.copy}>{formatPrice(product.pricePerKgCents)} / kg{product.available ? '' : ' · Esaurito'}</Text>
+                  {product.pricePerKgCents < product.regularPricePerKgCents && <Text style={styles.oldPrice}>{formatPrice(product.regularPricePerKgCents)} / kg</Text>}
+                </View>
+                <View style={styles.roundAdd}><Icon name={product.available ? 'add' : 'chevron-forward'} color="#FFF" size={24} /></View>
+              </Pressable>)}
+            </>}
+            {productPanel && (selected ? <>
+              <View style={[styles.productPhoto, { height: photoHeight }]}>
+                {selected.imageUrl && <Image source={sourceFor(selected.imageUrl)} resizeMode="cover" style={styles.fullPhoto} accessible={false} />}
+                <View style={styles.photoActions}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Indietro" onPress={back} style={styles.photoButton}>
+                    <Icon name="arrow-back" color="#FFF" size={27} />
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={selectedIsFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                    disabled={!favoritesLoaded} onPress={() => setFavorites(previous => previous.includes(selected.id) ? previous.filter(id => id !== selected.id) : [...previous, selected.id])}
+                    style={styles.photoButton}>
+                    <Icon name={selectedIsFavorite ? 'heart' : 'heart-outline'} color="#FFF" size={26} />
+                  </Pressable>
+                </View>
+              </View>
+              <View style={styles.detail}>
+                <Text accessibilityRole="header" style={ui.title}>{selected.name}</Text>
+                <Text style={styles.price}>{formatPrice(selected.pricePerKgCents)} / kg</Text>
+                {selected.pricePerKgCents < selected.regularPricePerKgCents && <Text style={styles.oldPrice}>{formatPrice(selected.regularPricePerKgCents)} / kg</Text>}
+                {!!selected.description && <Text style={ui.copy}>{selected.description}</Text>}
+                {!selected.available ? <Text style={ui.error}>Il prodotto è esaurito.</Text> : <>
+                  <Text style={[ui.label, styles.quantityLabel]}>Quantità</Text>
+                  <Weight grams={grams} min={500} max={Math.max(0, selected.maxGrams - (cart[selected.id]?.grams ?? 0))} onChange={setGrams} />
+                  <Text style={styles.minimum}>Minimo 0,5 kg · Incrementi da 0,5 kg</Text>
+                  {grams + (cart[selected.id]?.grams ?? 0) > selected.maxGrams && <Text style={ui.error}>Riduci la quantità già presente nel carrello per poterne aggiungere.</Text>}
+                </>}
+              </View>
+            </> : <>
+              <StoreHeader title="Dettaglio prodotto" back={back} />
+              <Text style={styles.emptyCatalog}>Questo prodotto non è più nel catalogo.</Text>
+            </>)}
+            {cartPanel && <>
+              {!cartLoaded ? <ActivityIndicator color={red} /> : !items.length ? <View style={styles.panel}>
+                <Icon name="cart-outline" color={red} size={32} /><Text style={ui.subtitle}>Il carrello è vuoto</Text>
+                <Action title="Scopri i prodotti" secondary onPress={() => openCatalog()} />
+              </View> : items.map((item, index) => {
+                const product = products.find(row => row.id === item.productId);
+                const invalid = catalog && (!product?.available || item.grams > product.maxGrams);
+                return <View key={item.productId} style={[styles.cartItem, index > 0 && styles.rowBorder]}>
+                  <View style={styles.cartRow}>
+                    <Photo source={sourceFor(product?.imageUrl ?? null)} size={thumbnailSize} />
+                    <View style={styles.cartDetails}>
+                      <Text style={[ui.label, styles.cartName]}>{product?.name ?? 'Prodotto non disponibile'}</Text>
+                      <Text style={ui.copy}>{formatPrice(item.expectedPricePerKgCents)} / kg</Text>
+                      <View style={ui.split}>{product?.available ? <Weight compact grams={item.grams} min={500} max={product.maxGrams} onChange={value => {
+                        setCart(previous => changeQuantity(previous, product, value)); setCartOrderId(undefined);
+                      }} /> : <Text style={ui.copy}>{formatWeight(item.grams)}</Text>}
+                        <Text style={styles.lineTotal}>{formatPrice(lineTotal(item.expectedPricePerKgCents, item.grams))}</Text>
+                      </View>
+                    </View>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Rimuovi ${product?.name ?? 'prodotto'}`} style={styles.trash} hitSlop={6}
+                      onPress={() => { setCart(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== item.productId))); setCartOrderId(undefined); }}>
+                      <Icon name="trash-outline" size={19} />
+                    </Pressable>
+                  </View>
+                  {invalid && <Text style={ui.error}>{product?.available ? `Il limite è ora ${formatWeight(product.maxGrams)}. Riduci la quantità.` : 'Rimuovi l’articolo per proseguire.'}</Text>}
+                </View>;
+              })}
+            </>}
+            {screen === 'orders' && (!historyLoaded || !profileLoaded ? <ActivityIndicator color={red} /> : <View style={styles.profileContent}>
+              <View style={styles.stack}>
+                <Text accessibilityRole="header" style={ui.subtitle}>I tuoi ordini</Text>
+                {!history.length && <Text style={styles.profileHint}>Qui troverai gli ordini fatti da questo dispositivo.</Text>}
+                {history.map((record, index) => <ListRow key={record.id} icon="receipt-outline"
+                  title={record.number ? `Ordine #${record.number}` : index === 0 ? 'Apri l’ultimo tentativo' : `Tentativo precedente ${index}`}
+                  onPress={() => { setGuest(record); setScreen('order'); }} />)}
+                <Disclosure title="Recupera un ordine" icon="key-outline">
+                  <Field label="Codice di recupero" value={recovery} autoCapitalize="none" autoCorrect={false} autoComplete="off"
+                    editable={!restoring} returnKeyType="go" maxLength={120} error={recoveryError}
+                    onChangeText={value => { setRecovery(value); setRecoveryError(''); }} onSubmitEditing={() => void restoreOrder()} />
+                  <Action title={restoring ? 'Attendi…' : 'Apri ordine'} disabled={!recovery.trim() || restoring} onPress={() => void restoreOrder()} />
+                </Disclosure>
+              </View>
+              <ProfileSection profile={profile} change={async next => {
+                await guestStorage.set(profileStorageKey, next ? `${next.id}.${next.token}` : '');
+                setProfile(next);
+              }} open={record => { setGuest(record); setScreen('order'); }} />
+            </View>)}
+            {screen === 'order' && guest && <OrderView key={guest.id} guest={guest} onPaid={onPaid} profile={profile} autoPay={autoPayOrderId === guest.id} demoMode={catalog?.demoMode} />}
+          </ScrollView>
+          {productPanel && selected?.available && <SafeAreaView edges={['bottom']} style={[styles.detailFooter, Platform.OS === 'web' && height >= 750 && styles.webFooterInset]}>
+            <View style={[ui.split, ui.panel]}><Text style={ui.label}>Totale</Text><Text style={ui.total}>{formatPrice(lineTotal(selected.pricePerKgCents, grams))}</Text></View>
+            <Action title="Aggiungi al carrello" icon="cart-outline"
+              disabled={!cartLoaded || grams + (cart[selected.id]?.grams ?? 0) > selected.maxGrams}
+              onPress={() => { setCart(previous => changeQuantity(previous, selected, (previous[selected.id]?.grams ?? 0) + grams)); setCartOrderId(undefined); setScreen('cart'); }} />
+          </SafeAreaView>}
+          {cartPanel && items.length > 0 && <View style={styles.footer}>
+            <View style={[ui.split, ui.panel]}><Text style={ui.label}>Totale ordine</Text><Text style={ui.total}>{formatPrice(subtotal)}</Text></View>
+            <Action title="Procedi al pagamento" disabled={disabledCheckout} onPress={() => { setCheckoutStep('fulfillment'); setScreen('checkout'); }} />
+          </View>}
+        </View>}
+        {nav.some(item => item.screen === screen) && <SafeAreaView edges={['bottom']} style={[styles.nav, home && styles.homeNav]}>
+          <View style={styles.navRow}>{nav.map(item => {
+            const active = screen === item.screen;
+            const color = active ? (home ? '#FF262B' : red) : home ? '#FFF' : ink;
+            return <Pressable key={item.screen} accessibilityRole="tab" accessibilityState={{ selected: active }}
+              accessibilityLabel={item.screen === 'cart' && items.length ? `${item.label}, ${items.length} prodotti` : item.label}
+              onPress={() => item.screen === 'catalog' ? openCatalog() : setScreen(item.screen)} style={styles.tab}>
+              <View>
+                <Icon name={item.icon} color={color} size={25} />
+                {item.screen === 'cart' && items.length > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{items.length}</Text></View>}
+              </View>
+              <Text style={[styles.tabLabel, { color }]}>{item.label}</Text>
+            </Pressable>;
+          })}</View>
+        </SafeAreaView>}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  </View>;
 }
 
 class ErrorBoundary extends Component<React.PropsWithChildren, { failed: boolean }> {
@@ -413,7 +502,7 @@ class ErrorBoundary extends Component<React.PropsWithChildren, { failed: boolean
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
     if (!this.state.failed) return this.props.children;
-    return <SafeAreaView style={[styles.safe, styles.content]}><Text style={ui.error}>Si è verificato un problema nell’app.</Text>
+    return <SafeAreaView style={[styles.safe, styles.content, { backgroundColor: paper }]}><Text style={ui.error}>Si è verificato un problema nell’app.</Text>
       <Action title="Riapri l’app" onPress={() => this.setState({ failed: false })} /></SafeAreaView>;
   }
 }
@@ -423,27 +512,55 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: paper },
-  frame: { flex: 1, width: '100%', maxWidth: 660, alignSelf: 'center' },
-  header: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 18, borderBottomWidth: 1, borderColor: line },
-  brand: { color: red, fontSize: 16, fontWeight: '900', flex: 1, letterSpacing: 0.5 },
-  content: { paddingHorizontal: 18, paddingVertical: 18, gap: 13 },
-  intro: { paddingVertical: 7 },
+  backdrop: { flex: 1, backgroundColor: '#241B19' },
+  safe: { flex: 1, backgroundColor: dark, width: '100%', maxWidth: Platform.OS === 'web' ? 430 : undefined, alignSelf: 'center', paddingTop: Platform.OS === 'web' ? 22 : 0 },
+  withHeader: { paddingTop: Platform.OS === 'web' ? 45 : 0 },
+  withPhoto: { paddingTop: 0 },
+  frame: { flex: 1 },
+  sheet: { flex: 1, backgroundColor: paper, borderTopLeftRadius: 25, borderTopRightRadius: 25, overflow: 'hidden', marginHorizontal: 8 },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: 14, paddingVertical: 14, gap: 11 },
+  catalogContent: { paddingHorizontal: 12, paddingVertical: 4 },
+  emptyCatalog: { ...ui.copy, padding: 15 },
   stack: { gap: 13 },
-  category: { flexDirection: 'row', alignItems: 'center', overflow: 'hidden', minHeight: 115, borderRadius: 17, backgroundColor: ink },
-  categoryText: { flex: 1, paddingHorizontal: 13, paddingVertical: 8 },
-  categoryTitle: { color: '#FFF', fontSize: 19, fontWeight: '800', marginBottom: 4 },
-  categoryCopy: { color: '#D8D1CE', fontSize: 13, lineHeight: 17 },
-  skeleton: { height: 115, borderRadius: 17, backgroundColor: '#E8E4E1' },
-  productRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFF', borderRadius: 15, borderWidth: 1, borderColor: line, overflow: 'hidden' },
-  productText: { flex: 1, gap: 2, padding: 11 },
-  photoWrap: { height: 250, borderRadius: 17, overflow: 'hidden' },
-  price: { color: red, fontWeight: '800', fontSize: 16 },
+  profileContent: { gap: 21, paddingHorizontal: 3, paddingVertical: 6 },
+  profileHint: { color: muted, fontSize: 15, lineHeight: 20 },
+  productRow: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 12 },
+  rowBorder: { borderTopWidth: 1, borderTopColor: line },
+  rowPressed: { opacity: 0.68 },
+  productText: { flex: 1, gap: 5 },
+  roundAdd: { width: 35, height: 35, borderRadius: 18, backgroundColor: '#C60006', alignItems: 'center', justifyContent: 'center' },
+  productSheet: { backgroundColor: dark, borderTopLeftRadius: 0, borderTopRightRadius: 0, marginHorizontal: 0 },
+  detailContent: { flexGrow: 1 },
+  fullPhoto: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
+  productPhoto: { backgroundColor: '#332018' },
+  photoActions: { flexDirection: 'row', justifyContent: 'space-between', padding: 13, paddingTop: Platform.OS === 'web' ? 47 : 3 },
+  photoButton: { ...ui.iconButton, borderRadius: 22, backgroundColor: '#0005' },
+  detail: { flexGrow: 1, backgroundColor: paper, borderTopLeftRadius: 17, borderTopRightRadius: 17, marginTop: -7, padding: 17, paddingBottom: 8, gap: 7 },
+  detailFooter: { padding: 16, paddingTop: 8, paddingBottom: Platform.OS === 'web' ? 22 : 14, gap: 14, backgroundColor: paper },
+  webFooterInset: { paddingBottom: 44 },
+  price: { color: red, fontWeight: '800', fontSize: 23, letterSpacing: -0.6 },
+  quantityLabel: { marginTop: 6 },
+  minimum: { color: ink, textAlign: 'center', fontSize: 13 },
   recoveryCode: { padding: 13, color: ink, backgroundColor: '#FFF', borderRadius: 10, fontSize: 13 },
-  oldPrice: { color: muted, textDecorationLine: 'line-through' },
-  split: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  filter: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  panel: { backgroundColor: '#FFF', borderRadius: 15, borderWidth: 1, borderColor: line, padding: 13, gap: 9 },
-  nav: { paddingHorizontal: 18, paddingVertical: 4 },
-  tab: { flex: 1, minHeight: 56, paddingHorizontal: 3, paddingVertical: 7, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  oldPrice: { color: muted, textDecorationLine: 'line-through', fontSize: 13 },
+  split: ui.split,
+  search: { gap: 5, paddingTop: 10 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
+  filter: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  panel: ui.panel,
+  cartItem: { gap: 10, paddingVertical: 4 },
+  cartRow: { flexDirection: 'row', gap: 12, alignItems: 'center', position: 'relative' },
+  cartDetails: { flex: 1, gap: 4 },
+  cartName: { paddingRight: 25 },
+  trash: { position: 'absolute', top: 0, right: -3, width: 31, height: 31, alignItems: 'center', justifyContent: 'center' },
+  lineTotal: { color: ink, fontWeight: '800', fontSize: 19, letterSpacing: -0.5 },
+  footer: { padding: 13, paddingBottom: 17, gap: 13 },
+  nav: { paddingBottom: Platform.OS === 'web' ? 25 : 1, paddingHorizontal: 4, backgroundColor: paper, borderTopWidth: 1, borderTopColor: line },
+  homeNav: { backgroundColor: '#0D0C0D', borderTopColor: '#FFFFFF19' },
+  navRow: { flexDirection: 'row' },
+  tab: { flex: 1, minHeight: 56, padding: 6, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  tabLabel: { fontSize: 12, fontWeight: '600', textAlign: 'center', letterSpacing: -0.25 },
+  badge: { position: 'absolute', right: -9, top: -4, minWidth: 17, height: 17, borderRadius: 9, backgroundColor: red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+  badgeText: { color: '#FFF', fontSize: 10, fontWeight: '800' },
 });

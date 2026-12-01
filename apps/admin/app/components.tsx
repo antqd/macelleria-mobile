@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { cloneElement, useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
 import { message, panel, PanelError } from './data';
 
 export function usePanel<T>(path: string, pollMs?: number) {
@@ -32,8 +32,9 @@ export function Feedback({ error, loading = false }: { error?: string; loading?:
   return null;
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}</label>;
+export function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
+  const id = useId();
+  return <div className="field"><label htmlFor={id}>{label}</label>{cloneElement(children, { id })}</div>;
 }
 
 export function Form({ onSave, onCancel, children, saveLabel = 'Salva' }: {

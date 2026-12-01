@@ -36,7 +36,7 @@ const romeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', yea
 const publicOrderStatuses = Object.values(OrderStatus).filter(status => status !== 'PENDING_PAYMENT');
 const dayMs = 24 * 60 * 60 * 1000;
 
-export async function registerAdmin(app: FastifyInstance, db: PrismaClient, stripe: Stripe | null) {
+export async function registerAdmin(app: FastifyInstance, db: PrismaClient, stripe: Stripe | null, demoMode = false) {
   app.addHook('onRequest', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
   });
@@ -50,7 +50,7 @@ export async function registerAdmin(app: FastifyInstance, db: PrismaClient, stri
     const now = new Date();
     const days = Array.from({ length: 7 }, (_, i) => romeDate.format(new Date(now.getTime() - (6 - i) * dayMs)));
     const [recent, activity, preparing, activeProducts, offers, failedPayments] = await Promise.all([
-      db.order.findMany({ where: { status: { in: publicOrderStatuses } }, orderBy: { createdAt: 'desc' }, take: 8 }),
+      db.order.findMany({ where: { status: { in: publicOrderStatuses } }, orderBy: [{ createdAt: 'desc' }, { number: 'desc' }], take: 6 }),
       db.order.findMany({
         where: { OR: [{ paidAt: { gte: new Date(now.getTime() - 8 * dayMs) } }, { refundedAt: { gte: new Date(now.getTime() - 8 * dayMs) } }] },
         select: { paidAt: true, refundedAt: true, totalCents: true },
@@ -64,12 +64,33 @@ export async function registerAdmin(app: FastifyInstance, db: PrismaClient, stri
     const paidToday = activity.filter(row => row.paidAt && romeDate.format(row.paidAt) === today);
     const refundedToday = activity.filter(row => row.refundedAt && romeDate.format(row.refundedAt) === today);
     return {
-      todayOrders: paidToday.length, preparing, activeProducts, failedPayments,
+      ...(demoMode ? { demoMode } : {}), todayOrders: paidToday.length, preparing, activeProducts, failedPayments,
       offers: offers.filter(offer => offer.pricePerKgCents < offer.product.pricePerKgCents).length,
       revenueCents: paidToday.reduce((sum, row) => sum + row.totalCents, 0) - refundedToday.reduce((sum, row) => sum + row.totalCents, 0),
       days: days.map(date => ({ date, count: activity.filter(row => row.paidAt && romeDate.format(row.paidAt) === date).length })),
-      recent: recent.map(({ id, number, status, fulfillment, totalCents, createdAt }) => ({ id, number, status, fulfillment, totalCents, createdAt })),
+      recent: recent.map(({ id, number, status, fulfillment, totalCents, createdAt, customerName }) => ({ id, number, status, fulfillment, totalCents, createdAt, customerName })),
     };
+  });
+
+  app.get('/admin/customers', async request => {
+    await requireAdmin(request);
+    const { search, page } = z.object({
+      search: z.string().trim().max(100).optional(),
+      page: z.coerce.number().int().min(1).max(10000).default(1),
+    }).parse(request.query);
+    const rows = await db.order.groupBy({
+      by: ['customerName', 'phone'],
+      where: {
+        status: { in: publicOrderStatuses },
+        ...(search ? { OR: [{ customerName: { contains: search, mode: 'insensitive' } }, { phone: { contains: search } }] } : {}),
+      },
+      _count: { _all: true }, _max: { createdAt: true },
+      orderBy: [{ _max: { createdAt: 'desc' } }, { customerName: 'asc' }, { phone: 'asc' }],
+      skip: (page - 1) * 25, take: 26,
+    });
+    return { customers: rows.slice(0, 25).map(row => ({
+      name: row.customerName, phone: row.phone, orders: row._count._all, lastOrder: row._max.createdAt,
+    })), hasMore: rows.length > 25 };
   });
 
   app.get('/admin/orders', async request => {
@@ -104,10 +125,12 @@ export async function registerAdmin(app: FastifyInstance, db: PrismaClient, stri
     const row = await db.order.findUnique({ where: { id }, select: {
       id: true, number: true, status: true, paymentStatus: true, cancellationRequested: true, fulfillment: true, items: true,
       customerName: true, phone: true, createdAt: true, totalCents: true, subtotalCents: true, deliveryFeeCents: true,
-      deliveryAddress: true, pickupSnapshot: true,
+      deliveryAddress: true, pickupSnapshot: true, stripePaymentId: true,
     } });
     if (!row) throw new InputError('Ordine non trovato.', 404);
-    return { ...row, next: nextStatuses(row.status, row.fulfillment) };
+    const { stripePaymentId, ...detail } = row;
+    const canRefund = Boolean(stripe && stripePaymentId && row.paymentStatus === 'PAID' && !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(row.status));
+    return { ...detail, canRefund, next: nextStatuses(row.status, row.fulfillment) };
   });
 
   app.patch('/admin/orders/:id', async request => {
