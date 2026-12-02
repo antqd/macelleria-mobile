@@ -27,6 +27,12 @@ Imposta `DATABASE_URL` nel servizio API con la stringa **Session pooler** di Sup
 
 Per distribuire il sito unificato, esegui `npm run build:shop` dalla root e compila Next.js con `API_INTERNAL_URL` impostato all’indirizzo interno del servizio Fastify. Il pannello risponde su `/`, lo shop su `/shop`, le API dell’app su `/gateway/store` e il webhook Stripe su `/gateway/webhooks/stripe`. Imposta `ADMIN_ORIGIN` sull’origine HTTPS di Next.js e usa `EXPO_PUBLIC_API_URL` con un URL assoluto per le build iOS e Android. Il database Supabase usa il checkout Stripe in modalità test quando sono presenti le relative chiavi.
 
+### Demo pubblica su Vercel
+
+`npm run build:vercel` genera `dist/vercel` per un deploy della demo. Usa una cartella di destinazione assente o passa a fine comando `-- /percorso/nuovo`. Nel progetto Vercel configura `ADMIN_ORIGIN` sull’origine HTTPS pubblica, `PRESENTATION_MODE=1` e `DATABASE_URL` sul pooler Supabase dello schema `presentation`, già migrato e popolato con dati di esempio. Le chiavi Stripe restano vuote. Il checkout online salva gli ordini con dati di contatto dimostrativi.
+
+Collega il pacchetto al progetto con `vercel link --cwd dist/vercel` e pubblicalo con `vercel deploy --prod --cwd dist/vercel`. Lo shop risponde su `/shop` e il pannello protetto su `/admin`.
+
 ## Avvio locale
 
 Servono Node.js 22, npm e un PostgreSQL dedicato allo sviluppo. `docker compose up -d postgres` avvia quello di esempio su `127.0.0.1:55432`. In alternativa, cambia `DATABASE_URL` con il collegamento a un database di sviluppo già disponibile.

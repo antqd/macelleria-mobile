@@ -12,7 +12,8 @@
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.ts",
     "lint": "eslint App.tsx src apps/admin/app packages/api/src packages/api/prisma packages/api/tests tests",
     "build:shop": "EXPO_BASE_URL=/shop EXPO_PUBLIC_API_URL=/gateway/store expo export --platform web --output-dir apps/admin/public/shop",
-    "demo": "bash scripts/presentation.sh"
+    "demo": "bash scripts/presentation.sh",
+    "build:vercel": "npm run build:shop && npm --prefix apps/admin run build && node scripts/vercel/package.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.0",
